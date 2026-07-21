@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Diagnóstico de Margem | Corrediças — Leo Madeiras</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <link rel="icon" href="assets/logo_leo.png">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="sidebar">
+        <div class="logo">
+            <img src="assets/logo_leo.png" alt="Leo Madeiras">
+            <div class="logo-text">Leo Madeiras<span>Pricing &amp; Margem</span></div>
+        </div>
+        <ul class="nav">
+            <li class="active"><span class="dot"></span>Diagnóstico Corrediças</li>
+        </ul>
+        <div class="sidebar-footer">Fonte: leo-data-p-data-warehouse.gld<br>Categoria: Corrediças · Empresa 1000</div>
+    </div>
+
+    <main class="dashboard-content">
+        <header class="top-header">
+            <div>
+                <h1>Diagnóstico de Margem: Corrediças</h1>
+                <p class="subtitle" id="header-subtitle">Análise de Causa-Raiz | Maio/26 vs. Junho/26</p>
+            </div>
+            
+        </header>
+
+        <!-- KPI DRE Core -->
+        <div class="eyebrow">Visão Geral do Período</div>
+        <section class="kpi-grid" id="dre-kpi-container"></section>
+
+        <!-- Bridge de Causa-Raiz -->
+        <section class="sherlock-panel" style="margin-top: 22px;">
+            <div class="eyebrow">Causa-Raiz</div>
+            <h2 class="section-title" id="bridge-title">Bridge de Causa-Raiz</h2>
+            <p class="section-desc">Por que a margem caiu de Maio para Junho?</p>
+            <div class="chart-wrapper tall">
+                <canvas id="bridgeChart"></canvas>
+            </div>
+        </section>
+
+        <!-- Conclusão -->
+        <section class="conclusion-panel" id="conclusion-panel">
+            <div class="eyebrow">Leitura do Diagnóstico</div>
+            <h2 class="section-title">Conclusão</h2>
+            <ul class="conclusion-list" id="conclusion-list"></ul>
+        </section>
+
+        <!-- Shopping vs Não Shopping -->
+        <section class="panel full-width" id="shopping-panel">
+            <div class="eyebrow">Shopping vs. Não Shopping</div>
+            <h2 class="section-title">Quanto os itens de preço equalizado à concorrência (Shopping) explicam a queda?</h2>
+            <p class="section-desc" id="shopping-desc">Os SKUs marcados como "produto_shopping" têm preço ajustado para acompanhar a concorrência. Este painel isola o efeito desses itens do restante do portfólio de corrediças, para saber se a queda de margem vem da regra de equalização ou de algo estrutural no resto do sortimento.</p>
+            <div class="kpi-grid" id="shopping-kpi-container"></div>
+            <div class="shopping-charts">
+                <div>
+                    <h3 class="mini-chart-title" id="shopping-chart-title-1">Shopping</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="bridgeChartShopping"></canvas>
+                    </div>
+                </div>
+                <div>
+                    <h3 class="mini-chart-title" id="shopping-chart-title-2">Não Shopping</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="bridgeChartNaoShopping"></canvas>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Campanha Antes do Apito -->
+        <section class="panel full-width" id="apito-panel">
+            <div class="eyebrow">Campanha Antes do Apito</div>
+            <h2 class="section-title">Quanto a campanha "Antes do Apito" pesou na queda?</h2>
+            <p class="section-desc" id="apito-desc">Preço específico aplicado a 8 SKUs de corrediças durante a campanha. Isola o efeito desses itens do restante do portfólio.</p>
+            <div class="kpi-grid" id="apito-kpi-container"></div>
+            <div class="shopping-charts">
+                <div>
+                    <h3 class="mini-chart-title" id="apito-chart-title-1">Antes do Apito</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="bridgeChartApito"></canvas>
+                    </div>
+                </div>
+                <div>
+                    <h3 class="mini-chart-title" id="apito-chart-title-2">Demais SKUs</h3>
+                    <div class="chart-wrapper">
+                        <canvas id="bridgeChartApitoDemais"></canvas>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Julho parcial: recuperação? -->
+        <section class="panel full-width" id="recente-panel">
+            <div class="eyebrow">Acompanhamento do Mês Corrente</div>
+            <h2 class="section-title" id="recente-title">A margem já recuperou?</h2>
+            <p class="section-desc" id="recente-desc">Comparação com dados parciais do mês corrente.</p>
+            <div class="kpi-grid" id="recente-kpi-container" style="margin-bottom: 20px;"></div>
+            <div class="chart-wrapper tall">
+                <canvas id="bridgeChartRecente"></canvas>
+            </div>
+            <p class="section-desc" id="recente-caveat" style="margin-top: 14px; margin-bottom: 0;"></p>
+            <div class="table-wrapper" style="margin-top: 18px;">
+                <table id="recente-segmentos-table">
+                    <thead>
+                        <tr>
+                            <th>Corte</th>
+                            <th>Grupo</th>
+                            <th>Δ Margem (Jun → Parcial)</th>
+                            <th>% da Queda no Período</th>
+                            <th>Causa Provável</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Painel Sherlock unitário -->
+        <section class="sherlock-panel">
+            <div class="eyebrow">Decomposição Unitária</div>
+            <h2 class="section-title">Preço, Desconto e Custo por Unidade Vendida</h2>
+            <p class="section-desc">Compara o valor médio por unidade em cada elo da cadeia: preço de tabela → desconto concedido → custo (CMV). Mostra se a queda veio de precificar mais barato, dar mais desconto, ou pagar mais caro pelo produto.</p>
+            <div class="kpi-grid" id="sherlock-container"></div>
+        </section>
+
+        <!-- Evolução Gráfica -->
+        <div class="panel full-width">
+            <div class="eyebrow">Tendência 12 Meses</div>
+            <h2 class="section-title">Margem % vs. Preço de Tabela e Custo Unitário</h2>
+            <div class="chart-wrapper">
+                <canvas id="trendChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Tabela UF -->
+        <div class="panel full-width">
+            <div class="eyebrow">Geografia</div>
+            <h2 class="section-title">Performance de Margem por Estado (UF)</h2>
+            <div class="table-wrapper">
+                <table id="uf-table">
+                    <thead>
+                        <tr>
+                            <th>UF</th>
+                            <th>Rec. Líquida (Jun)</th>
+                            <th>Margem Mai</th>
+                            <th>Margem Jun</th>
+                            <th>Δ Margem</th>
+                            <th>Causa Provável</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Tabela SKUs -->
+        <div class="panel full-width">
+            <div class="eyebrow">Ranking de Impacto</div>
+            <h2 class="section-title">Top 15 SKUs Ofensores (Maiores Quedas de Rentabilidade)</h2>
+            <div class="table-wrapper">
+                <table id="sku-table">
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Descrição</th>
+                            <th>Segmento</th>
+                            <th>Receita (Jun)</th>
+                            <th>Margem Mai</th>
+                            <th>Margem Jun</th>
+                            <th>Δ Margem</th>
+                            <th>Preço Tab. Mai</th>
+                            <th>Preço Tab. Jun</th>
+                            <th>Custo Un. Mai</th>
+                            <th>Custo Un. Jun</th>
+                            <th>Causa Provável</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>
