@@ -165,6 +165,11 @@ tbody tr:last-child td { border-bottom: none; }
     border-radius: 8px; font-size: 13px; font-family: inherit; color: var(--text-main);
 }
 .auditoria-search:focus { outline: none; border-color: var(--primary-light); }
+.auditoria-uf-select {
+    padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
+    font-family: inherit; color: var(--text-main); background: white; cursor: pointer;
+}
+.auditoria-uf-select:focus { outline: none; border-color: var(--primary-light); }
 .auditoria-metric-toggle { display: flex; gap: 4px; background: var(--neutral-bg); padding: 4px; border-radius: 8px; }
 .auditoria-metric-toggle button {
     border: none; background: transparent; padding: 7px 12px; border-radius: 6px; font-size: 12px; font-weight: 600;

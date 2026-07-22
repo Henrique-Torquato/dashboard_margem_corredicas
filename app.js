@@ -549,10 +549,156 @@ const AUDITORIA_METRICAS = {
 
 let auditoriaState = null;
 
+function _unzipColunar(tabela) {
+    if (!tabela || !tabela.colunas || !tabela.colunas.length) return [];
+    const { colunas, linhas } = tabela;
+    return linhas.map(linha => {
+        const obj = {};
+        colunas.forEach((c, i) => { obj[c] = linha[i]; });
+        return obj;
+    });
+}
+
+function _soma(rows, campo) {
+    return rows.reduce((acc, r) => acc + (r[campo] || 0), 0);
+}
+
+// Loja "principal" de um conjunto de linhas (mesmo dia, já filtradas pela UF ativa):
+// a de maior volume vendido; empate prioriza o centro 1001 (regra pra SP).
+function _escolherLojaPrincipal(rows) {
+    if (!rows.length) return null;
+    let maxQtd = -Infinity;
+    rows.forEach(r => { if (r.quantidade_vendida > maxQtd) maxQtd = r.quantidade_vendida; });
+    const candidatos = rows.filter(r => r.quantidade_vendida === maxQtd);
+    return candidatos.find(r => r.centro === '1001') || candidatos[0];
+}
+
+function _agregarPeriodo(rows) {
+    const receita_liquida = _soma(rows, 'receita_liquida');
+    const cmv = _soma(rows, 'cmv');
+    const receita_bruta = _soma(rows, 'receita_bruta');
+    const receita_potencial = _soma(rows, 'receita_potencial');
+    const receita_tabela_efetiva = _soma(rows, 'receita_tabela_efetiva');
+    const desconto_absoluto = _soma(rows, 'desconto_absoluto');
+    const impostos = _soma(rows, 'impostos');
+    const quantidade_vendida = _soma(rows, 'quantidade_vendida');
+    const qtd = quantidade_vendida || NaN;
+    const margem_rs = receita_liquida - cmv;
+    return {
+        receita_liquida, cmv, receita_bruta, quantidade_vendida,
+        margem_pct: receita_liquida > 0 ? margem_rs / receita_liquida : 0,
+        preco_tabela_un: quantidade_vendida > 0 ? receita_tabela_efetiva / qtd : 0,
+        preco_base_pedido_un: quantidade_vendida > 0 ? receita_potencial / qtd : 0,
+        divergencia_un: quantidade_vendida > 0 ? (receita_potencial - receita_tabela_efetiva) / qtd : 0,
+        desconto_un: quantidade_vendida > 0 ? desconto_absoluto / qtd : 0,
+        imposto_un: quantidade_vendida > 0 ? impostos / qtd : 0,
+        custo_un: quantidade_vendida > 0 ? cmv / qtd : 0,
+    };
+}
+
+// Recalcula o ranking Jun x Jul (mesma lógica de causa-raiz do bridge nacional,
+// só que rodando no cliente pra reagir ao filtro de UF sem nova consulta).
+function _calcularRankingItens(ufFiltro) {
+    const { periodo_comp, periodo_recente, kpis_mensais } = dashboardData;
+    const [mesComp, anoComp] = periodo_comp.split('/');
+    const [mesRec, anoRec] = periodo_recente.split('/');
+    const prefixoBase = `${anoComp}-${mesComp}`;
+    const prefixoComp = `${anoRec}-${mesRec}`;
+    const diasUteisComp = kpis_mensais.find(d => `${d.mes}` === mesRec.replace(/^0/, '') && `${d.ano}` === anoRec).dias_uteis || 1;
+
+    const porSku = {};
+    auditoriaState.linhasBrutas.forEach(r => {
+        if (ufFiltro && r.uf !== ufFiltro) return;
+        const ehBase = r.data.startsWith(prefixoBase);
+        const ehComp = r.data.startsWith(prefixoComp);
+        if (!ehBase && !ehComp) return;
+        if (!porSku[r.mat_cd_material]) porSku[r.mat_cd_material] = { base: [], comp: [] };
+        porSku[r.mat_cd_material][ehBase ? 'base' : 'comp'].push(r);
+    });
+
+    const resultado = [];
+    Object.entries(porSku).forEach(([sku, { base, comp }]) => {
+        const agB = _agregarPeriodo(base);
+        const agC = _agregarPeriodo(comp);
+        if (agB.receita_bruta <= 500 && agC.receita_bruta <= 500) return;
+        const meta = (base[0] || comp[0]);
+
+        let causa_principal;
+        if (agC.quantidade_vendida <= 0 && agB.quantidade_vendida > 0) {
+            causa_principal = 'Parou de vender no período';
+        } else if (agB.quantidade_vendida <= 0 && agC.quantidade_vendida > 0) {
+            causa_principal = 'Novo no período';
+        } else {
+            const qtdDiaComp = agC.quantidade_vendida / diasUteisComp;
+            const fatores = {
+                'Preço Tabela (SAP)': (agC.preco_tabela_un - agB.preco_tabela_un) * qtdDiaComp,
+                'Divergência de Lançamento': (agC.divergencia_un - agB.divergencia_un) * qtdDiaComp,
+                'Desconto': -(agC.desconto_un - agB.desconto_un) * qtdDiaComp,
+                'Impostos': -(agC.imposto_un - agB.imposto_un) * qtdDiaComp,
+                'Custo (CMV)': -(agC.custo_un - agB.custo_un) * qtdDiaComp,
+            };
+            const negativos = Object.entries(fatores).filter(([, v]) => v < 0);
+            causa_principal = negativos.length ? negativos.sort((a, b) => a[1] - b[1])[0][0] : 'Sem fator negativo';
+        }
+
+        resultado.push({
+            mat_cd_material: sku,
+            mat_ds_material: meta.mat_ds_material,
+            segmento: meta.segmento,
+            receita_bruta_comp: agC.receita_bruta,
+            margem_pct_base: agB.margem_pct,
+            margem_pct_comp: agC.margem_pct,
+            delta_margem_pct: agC.margem_pct - agB.margem_pct,
+            causa_principal,
+        });
+    });
+
+    return resultado.sort((a, b) => a.delta_margem_pct - b.delta_margem_pct);
+}
+
+// Série diária de um SKU, agregada pela UF ativa (soma entre lojas daquela UF,
+// ou de todas se não houver filtro), com a loja "principal" do dia anotada.
+function _agregarSerieDiaria(rowsDoSku, ufFiltro) {
+    const filtradas = ufFiltro ? rowsDoSku.filter(r => r.uf === ufFiltro) : rowsDoSku;
+    const porData = {};
+    filtradas.forEach(r => {
+        if (!porData[r.data]) porData[r.data] = [];
+        porData[r.data].push(r);
+    });
+
+    const pontos = {};
+    Object.entries(porData).forEach(([data, rows]) => {
+        const receita_liquida = _soma(rows, 'receita_liquida');
+        const cmv = _soma(rows, 'cmv');
+        const desconto_absoluto = _soma(rows, 'desconto_absoluto');
+        const quantidade_vendida = _soma(rows, 'quantidade_vendida');
+        const receita_tabela_efetiva = _soma(rows, 'receita_tabela_efetiva');
+        const qtd = quantidade_vendida || 1;
+        const margem_rs = receita_liquida - cmv;
+        const principal = _escolherLojaPrincipal(rows);
+        pontos[data] = {
+            data,
+            margem_rs,
+            margem_pct: receita_liquida > 0 ? margem_rs / receita_liquida : 0,
+            quantidade_vendida,
+            preco_tabela_un: receita_tabela_efetiva / qtd,
+            custo_un: cmv / qtd,
+            desconto_un: desconto_absoluto / qtd,
+            n_lojas: new Set(rows.map(r => r.centro)).size,
+            loja_principal: principal ? principal.centro : null,
+            preco_loja_principal: principal ? principal.preco_vkp2 : null,
+            vkp2_data_inicio: principal ? principal.vkp2_data_inicio : null,
+            vkp2_data_fim: principal ? principal.vkp2_data_fim : null,
+        };
+    });
+    return pontos;
+}
+
 function renderAuditoriaPanel() {
-    const { ofensores_skus_recente, tendencia_diaria_skus, periodo_comp, periodo_recente } = dashboardData;
+    const { tendencia_diaria_skus, periodo_comp, periodo_recente } = dashboardData;
     const panel = document.getElementById('auditoria-panel');
-    if (!ofensores_skus_recente || !ofensores_skus_recente.length || !tendencia_diaria_skus || !tendencia_diaria_skus.length) {
+    const linhasBrutas = _unzipColunar(tendencia_diaria_skus);
+    if (!linhasBrutas.length) {
         panel.style.display = 'none';
         return;
     }
@@ -562,27 +708,43 @@ function renderAuditoriaPanel() {
     document.getElementById('auditoria-title').textContent = `Corrediças: ${mesJunLabel} vs. ${mesRecLabel}, item a item`;
 
     const tendenciaPorSku = {};
-    tendencia_diaria_skus.forEach(p => {
-        if (!tendenciaPorSku[p.mat_cd_material]) tendenciaPorSku[p.mat_cd_material] = [];
-        tendenciaPorSku[p.mat_cd_material].push(p);
+    linhasBrutas.forEach(r => {
+        if (!tendenciaPorSku[r.mat_cd_material]) tendenciaPorSku[r.mat_cd_material] = [];
+        tendenciaPorSku[r.mat_cd_material].push(r);
     });
-    const todasDatas = [...new Set(tendencia_diaria_skus.map(p => p.data))].sort();
+    const todasDatas = [...new Set(linhasBrutas.map(r => r.data))].sort();
+    const todasUfs = [...new Set(linhasBrutas.map(r => r.uf))].sort();
+    const descPorSku = {};
+    linhasBrutas.forEach(r => { if (!descPorSku[r.mat_cd_material]) descPorSku[r.mat_cd_material] = r.mat_ds_material; });
 
-    const itensOrdenados = [...ofensores_skus_recente];
-    const CAUSAS_SEM_SERIE_UTIL = ['Novo no período', 'Parou de vender no período'];
-    const piores3 = itensOrdenados
-        .filter(s => !CAUSAS_SEM_SERIE_UTIL.includes(s.causa_principal))
-        .slice(0, 3)
-        .map(s => s.mat_cd_material);
+    const ufSelect = document.getElementById('auditoria-uf');
+    ufSelect.innerHTML = '<option value="">Todas as UFs</option>' + todasUfs.map(uf => `<option value="${uf}">${uf}</option>`).join('');
+    ufSelect.addEventListener('change', (e) => {
+        auditoriaState.ufFiltro = e.target.value;
+        auditoriaState.itens = _calcularRankingItens(auditoriaState.ufFiltro);
+        _renderAuditoriaTable();
+        _renderAuditoriaChart();
+    });
 
     auditoriaState = {
-        itens: itensOrdenados,
+        linhasBrutas,
         tendenciaPorSku,
         todasDatas,
-        selecionados: new Set(piores3),
+        descPorSku,
+        ufFiltro: '',
+        itens: [],
+        selecionados: new Set(),
         metrica: 'margem_pct',
         busca: '',
     };
+    auditoriaState.itens = _calcularRankingItens('');
+
+    const CAUSAS_SEM_SERIE_UTIL = ['Novo no período', 'Parou de vender no período'];
+    const piores3 = auditoriaState.itens
+        .filter(s => !CAUSAS_SEM_SERIE_UTIL.includes(s.causa_principal))
+        .slice(0, 3)
+        .map(s => s.mat_cd_material);
+    auditoriaState.selecionados = new Set(piores3);
 
     document.getElementById('auditoria-metric-toggle').addEventListener('click', (e) => {
         const btn = e.target.closest('button[data-metric]');
@@ -627,7 +789,11 @@ function _renderAuditoriaTable() {
         `;
     }).join('');
 
-    tbody.querySelectorAll('tr').forEach(tr => {
+    if (!filtrados.length) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding: 20px;">Nenhum item com receita relevante nessa UF no período.</td></tr>`;
+    }
+
+    tbody.querySelectorAll('tr[data-sku]').forEach(tr => {
         tr.addEventListener('click', (e) => {
             const sku = tr.dataset.sku;
             if (e.target.tagName !== 'INPUT') {
@@ -642,30 +808,46 @@ function _renderAuditoriaTable() {
     });
 }
 
+function _fmtDataBR(iso) {
+    if (!iso || iso === 'None' || iso === 'NaT') return null;
+    const [ano, mes, dia] = iso.split('-');
+    return `${dia}/${mes}/${ano}`;
+}
+
+function _fmtVigencia(inicio, fim) {
+    const ini = _fmtDataBR(inicio);
+    if (!ini) return 'sem registro na VKP2 nesse dia (preço estimado)';
+    if (!fim || fim === '9999-12-31') return `vigente desde ${ini}`;
+    return `vigente de ${ini} a ${_fmtDataBR(fim)}`;
+}
+
 function _renderAuditoriaChart() {
-    const { tendenciaPorSku, todasDatas, selecionados, metrica, itens } = auditoriaState;
+    const { tendenciaPorSku, todasDatas, selecionados, metrica, itens, ufFiltro, descPorSku } = auditoriaState;
     const meta = AUDITORIA_METRICAS[metrica];
     const skusSelecionados = [...selecionados];
+    const ufTexto = ufFiltro ? `, filtrado pra <b>${ufFiltro}</b>` : '';
 
     const hint = document.getElementById('auditoria-chart-hint');
     hint.innerHTML = skusSelecionados.length
-        ? `Mostrando <b>${meta.label}</b> por dia para ${skusSelecionados.length} item(ns) selecionado(s). A campanha "Antes do Apito" rodou nos dias 18-19/06.`
-        : `Selecione um ou mais itens na tabela abaixo pra ver a série diária de <b>${meta.label}</b>.`;
+        ? `Mostrando <b>${meta.label}</b> por dia para ${skusSelecionados.length} item(ns) selecionado(s)${ufTexto}. Passe o mouse num ponto pra ver loja, preço vigente e desde quando. A campanha "Antes do Apito" rodou nos dias 18-19/06.`
+        : `Selecione um ou mais itens na tabela abaixo pra ver a série diária de <b>${meta.label}</b>${ufTexto}.`;
 
     const datasets = skusSelecionados.map((sku, i) => {
         const item = itens.find(s => s.mat_cd_material === sku);
-        const pontos = tendenciaPorSku[sku] || [];
-        const porData = {};
-        pontos.forEach(p => { porData[p.data] = p[metrica]; });
+        const desc = item ? item.mat_ds_material : (descPorSku[sku] || '');
+        const porData = _agregarSerieDiaria(tendenciaPorSku[sku] || [], ufFiltro);
+        const pontosAlinhados = todasDatas.map(d => porData[d] || null);
         return {
-            label: `${sku} — ${item ? item.mat_ds_material.slice(0, 28) : ''}`,
-            data: todasDatas.map(d => (d in porData ? porData[d] : null)),
+            label: `${sku} — ${desc.slice(0, 28)}`,
+            data: pontosAlinhados.map(p => (p ? p[metrica] : null)),
             borderColor: AUDITORIA_CORES[i % AUDITORIA_CORES.length],
             backgroundColor: AUDITORIA_CORES[i % AUDITORIA_CORES.length],
             spanGaps: true,
             tension: 0.25,
-            pointRadius: 2,
+            pointRadius: 3,
+            pointHoverRadius: 6,
             borderWidth: 2,
+            _pontos: pontosAlinhados,
         };
     });
 
@@ -684,7 +866,50 @@ function _renderAuditoriaChart() {
         options: {
             responsive: true, maintainAspectRatio: false,
             interaction: { mode: 'index', intersect: false },
-            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10.5 } } } },
+            plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10.5 } } },
+                tooltip: {
+                    usePointStyle: true,
+                    padding: 12,
+                    titleFont: { size: 13, weight: '700' },
+                    bodyFont: { size: 12 },
+                    bodySpacing: 5,
+                    footerFont: { size: 11, style: 'normal' },
+                    boxPadding: 4,
+                    callbacks: {
+                        title: (items) => {
+                            if (!items.length) return '';
+                            const p = items[0].dataset._pontos[items[0].dataIndex];
+                            return p ? _fmtDataBR(p.data) : items[0].label;
+                        },
+                        label: (ctx) => {
+                            const p = ctx.dataset._pontos[ctx.dataIndex];
+                            if (!p) return `${ctx.dataset.label}: sem venda nesse dia`;
+                            return `${ctx.dataset.label.split(' — ')[0]}: ${meta.fmt(p[metrica])}`;
+                        },
+                        afterLabel: (ctx) => {
+                            const p = ctx.dataset._pontos[ctx.dataIndex];
+                            if (!p) return [];
+                            const linhas = [`  Qtd vendida: ${p.quantidade_vendida.toFixed(0)} un`];
+                            if (p.n_lojas > 1) {
+                                // Preço tabela do gráfico é uma média ponderada entre lojas — nunca vai
+                                // bater com uma linha específica da VKP2. Mostra o valor da loja principal
+                                // separado, pra isso ficar rastreável.
+                                linhas.push(`  Preço tabela (méd. ponderada, ${p.n_lojas} lojas): ${fmtMoney(p.preco_tabela_un)}`);
+                                const precoLoja = p.preco_loja_principal != null ? fmtMoney(p.preco_loja_principal) : 'estimado (sem VKP2)';
+                                linhas.push(`  Loja principal ${p.loja_principal} (maior volume): ${precoLoja}`);
+                                linhas.push(`  → ${_fmtVigencia(p.vkp2_data_inicio, p.vkp2_data_fim)}`);
+                                linhas.push(`  +${p.n_lojas - 1} outra${p.n_lojas > 2 ? 's' : ''} loja${p.n_lojas > 2 ? 's' : ''} com preço próprio, não somado aqui`);
+                            } else {
+                                linhas.push(`  Preço tabela: ${fmtMoney(p.preco_tabela_un)} · Loja ${p.loja_principal}`);
+                                linhas.push(`  → ${_fmtVigencia(p.vkp2_data_inicio, p.vkp2_data_fim)}`);
+                            }
+                            linhas.push(`  Custo/Un: ${fmtMoney(p.custo_un)} · Desconto/Un: ${fmtMoney(p.desconto_un)}`);
+                            return linhas;
+                        },
+                    },
+                },
+            },
             scales: {
                 y: { ticks: { callback: (v) => meta.fmt(v), font: { size: 11 } }, grid: { color: '#EEF2EF' } },
                 x: { grid: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 16 } }
