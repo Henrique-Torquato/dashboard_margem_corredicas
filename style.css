@@ -99,11 +99,14 @@ h1 { font-size: 23px; font-weight: 800; color: var(--primary); letter-spacing: -
 
 /* Causa badges */
 .causa-badge { font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 6px; white-space: nowrap; display: inline-block; }
-.causa-precificacao { color: #9A3412; background: #FFEDD5; }
+.causa-preco-tabela { color: #9A3412; background: #FFEDD5; }
+.causa-divergencia { color: #A16207; background: #FEF9C3; }
 .causa-desconto { color: #92400E; background: #FEF3C7; }
 .causa-custo { color: #991B1B; background: #FEE2E2; }
 .causa-impostos { color: #4338CA; background: #E0E7FF; }
 .causa-none { color: var(--pos-text); background: var(--pos-bg); }
+.causa-parou { color: #6B21A8; background: #F3E8FF; }
+.causa-novo { color: #0E7490; background: #CFFAFE; }
 
 /* Tables */
 .table-wrapper { overflow-x: auto; max-height: 380px; }
@@ -138,4 +141,51 @@ tbody tr:last-child td { border-bottom: none; }
 
 @media (max-width: 1100px) {
     .split-layout { grid-template-columns: 1fr; }
+}
+
+/* Recomendação Acionável */
+.recomendacao-panel { border: 1px solid var(--border); border-radius: 14px; padding: 26px; margin-bottom: 22px;
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%); color: white; box-shadow: var(--shadow-md); }
+.recomendacao-panel .eyebrow { color: var(--accent); }
+.recomendacao-panel .eyebrow::before { background: var(--accent); }
+.recomendacao-panel h2 { color: white; }
+.recomendacao-panel .section-desc { color: rgba(255,255,255,0.75); }
+.recomendacao-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 18px; }
+.recomendacao-card { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 10px; padding: 16px 18px; }
+.recomendacao-card .kpi-title { color: rgba(255,255,255,0.65); }
+.recomendacao-card .kpi-val { color: white; }
+.recomendacao-card .kpi-foot { color: rgba(255,255,255,0.6); }
+.recomendacao-hero { font-size: 34px; font-weight: 800; color: var(--accent); letter-spacing: -0.5px; }
+.recomendacao-hero-label { font-size: 13px; color: rgba(255,255,255,0.75); margin-top: 6px; }
+
+/* Auditoria por item */
+.auditoria-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.auditoria-search {
+    flex: 1; min-width: 220px; max-width: 340px; padding: 9px 14px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 13px; font-family: inherit; color: var(--text-main);
+}
+.auditoria-search:focus { outline: none; border-color: var(--primary-light); }
+.auditoria-metric-toggle { display: flex; gap: 4px; background: var(--neutral-bg); padding: 4px; border-radius: 8px; }
+.auditoria-metric-toggle button {
+    border: none; background: transparent; padding: 7px 12px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    color: var(--text-muted); cursor: pointer; font-family: inherit; transition: 0.15s;
+}
+.auditoria-metric-toggle button:hover { color: var(--text-main); }
+.auditoria-metric-toggle button.active { background: var(--primary); color: white; }
+#auditoria-table tbody tr { cursor: pointer; }
+#auditoria-table tbody tr.selecionado { background: #F0F7F2; }
+#auditoria-table td:first-child { text-align: center; }
+.auditoria-checkbox { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
+.auditoria-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+
+/* ROI Promoção */
+.roi-compare { display: grid; grid-template-columns: 1fr auto 1fr; gap: 18px; align-items: center; margin-top: 18px; }
+.roi-card { padding: 18px 20px; border-radius: 10px; border: 1px solid var(--border); background: #FBFCFB; text-align: center; }
+.roi-card.winner { border-color: var(--accent-dark); background: #FFFDF0; }
+.roi-card .roi-label { font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--text-muted); letter-spacing: 0.4px; margin-bottom: 8px; }
+.roi-card .roi-val { font-size: 26px; font-weight: 800; color: var(--text-main); }
+.roi-card .roi-sub { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+.roi-vs { font-size: 12px; font-weight: 700; color: var(--text-muted); text-align: center; }
+@media (max-width: 700px) {
+    .roi-compare { grid-template-columns: 1fr; }
 }

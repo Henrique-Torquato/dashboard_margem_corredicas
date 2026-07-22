@@ -18,7 +18,7 @@
         <ul class="nav">
             <li class="active"><span class="dot"></span>Diagnóstico Corrediças</li>
         </ul>
-        <div class="sidebar-footer">Fonte: leo-data-p-data-warehouse.gld<br>Categoria: Corrediças · Empresa 1000</div>
+        <div class="sidebar-footer">Fonte: gld_f_faturas + gld_f_base_vkp2 (SAP)<br>Categoria: Corrediças · Empresa 1000</div>
     </div>
 
     <main class="dashboard-content">
@@ -33,12 +33,13 @@
         <!-- KPI DRE Core -->
         <div class="eyebrow">Visão Geral do Período</div>
         <section class="kpi-grid" id="dre-kpi-container"></section>
+        <section class="kpi-grid" id="dia-util-kpi-container" style="margin-top: 12px;"></section>
 
         <!-- Bridge de Causa-Raiz -->
         <section class="sherlock-panel" style="margin-top: 22px;">
             <div class="eyebrow">Causa-Raiz</div>
             <h2 class="section-title" id="bridge-title">Bridge de Causa-Raiz</h2>
-            <p class="section-desc">Por que a margem caiu de Maio para Junho?</p>
+            <p class="section-desc" id="bridge-desc">Ponte de reconciliação em R$/dia útil (comparável entre meses com calendários diferentes): decompõe a variação de margem em Volume, Preço de Tabela (SAP), Divergência de Lançamento, Desconto, Impostos e Custo. A soma fecha 100% com a variação real.</p>
             <div class="chart-wrapper tall">
                 <canvas id="bridgeChart"></canvas>
             </div>
@@ -49,6 +50,14 @@
             <div class="eyebrow">Leitura do Diagnóstico</div>
             <h2 class="section-title">Conclusão</h2>
             <ul class="conclusion-list" id="conclusion-list"></ul>
+        </section>
+
+        <!-- Recomendação Acionável -->
+        <section class="recomendacao-panel" id="recomendacao-panel">
+            <div class="eyebrow">Plano de Ação</div>
+            <h2 class="section-title" id="recomendacao-title">Recomendação</h2>
+            <p class="section-desc" id="recomendacao-desc">Calculado a partir dos dados atuais.</p>
+            <div class="recomendacao-grid" id="recomendacao-grid"></div>
         </section>
 
         <!-- Shopping vs Não Shopping -->
@@ -95,6 +104,14 @@
             </div>
         </section>
 
+        <!-- ROI da Campanha Apito -->
+        <section class="panel full-width" id="roi-apito-panel">
+            <div class="eyebrow">Eficiência da Promoção</div>
+            <h2 class="section-title">A campanha "Antes do Apito" compensou o desconto dado?</h2>
+            <p class="section-desc" id="roi-apito-desc">Compara a Margem R$ por dia de venda desses SKUs quando estavam em preço promocional (VKA0 com ação) vs. preço regular (VKP0), desde que a VKP2 tem histórico (dez/25 em diante).</p>
+            <div class="roi-compare" id="roi-apito-compare"></div>
+        </section>
+
         <!-- Julho parcial: recuperação? -->
         <section class="panel full-width" id="recente-panel">
             <div class="eyebrow">Acompanhamento do Mês Corrente</div>
@@ -113,6 +130,47 @@
                             <th>Grupo</th>
                             <th>Δ Margem (Jun → Parcial)</th>
                             <th>% da Queda no Período</th>
+                            <th>Causa Provável</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Auditoria Jun x Jul por item -->
+        <section class="panel full-width" id="auditoria-panel">
+            <div class="eyebrow">Auditoria por Item</div>
+            <h2 class="section-title" id="auditoria-title">Corrediças: Junho vs. Julho, item a item</h2>
+            <p class="section-desc" id="auditoria-desc">Todo item de corrediça com receita relevante em Junho ou Julho, ordenado pela maior queda de margem. Marque um ou mais itens (checkbox ou clique na linha) pra ver a série diária ao lado — dá pra apontar exatamente o dia em que o preço, custo ou volume mudou.</p>
+
+            <div class="auditoria-toolbar">
+                <input type="text" id="auditoria-search" class="auditoria-search" placeholder="Buscar por SKU ou descrição...">
+                <div class="auditoria-metric-toggle" id="auditoria-metric-toggle">
+                    <button type="button" data-metric="margem_pct" class="active">Margem %</button>
+                    <button type="button" data-metric="preco_tabela_un">Preço Tabela</button>
+                    <button type="button" data-metric="custo_un">Custo/Un</button>
+                    <button type="button" data-metric="quantidade_vendida">Quantidade</button>
+                </div>
+            </div>
+
+            <div class="chart-wrapper tall">
+                <canvas id="auditoriaChart"></canvas>
+            </div>
+            <p class="section-desc" id="auditoria-chart-hint" style="margin-top: 10px;"></p>
+
+            <div class="table-wrapper" style="max-height: 520px; margin-top: 16px;">
+                <table id="auditoria-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 30px;"></th>
+                            <th>SKU</th>
+                            <th>Descrição</th>
+                            <th>Segmento</th>
+                            <th>Receita Jul</th>
+                            <th>Margem Jun</th>
+                            <th>Margem Jul</th>
+                            <th>Δ Margem</th>
                             <th>Causa Provável</th>
                         </tr>
                     </thead>

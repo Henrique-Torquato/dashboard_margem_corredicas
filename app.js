@@ -9,11 +9,14 @@ const fmtPP = (v) => `${v > 0 ? '+' : ''}${(v * 100).toFixed(2)} p.p.`;
 const COLORS = { primary: '#00502F', primaryLight: '#0C6B3F', accent: '#FFF200', accentDark: '#C9A600', pos: '#0F6B3A', neg: '#B3261E', neutral: '#94A39B' };
 
 const CAUSA_MAP = {
-    'Precificação': { key: 'precificacao', label: 'Precificação' },
+    'Preço Tabela (SAP)': { key: 'preco-tabela', label: 'Preço Tabela (SAP)' },
+    'Divergência de Lançamento': { key: 'divergencia', label: 'Divergência de Lançamento' },
     'Desconto': { key: 'desconto', label: 'Desconto' },
     'Custo (CMV)': { key: 'custo', label: 'Custo (CMV)' },
     'Impostos': { key: 'impostos', label: 'Impostos' },
     'Sem fator negativo': { key: 'none', label: 'Sem fator negativo' },
+    'Parou de vender no período': { key: 'parou', label: 'Parou de vender' },
+    'Novo no período': { key: 'novo', label: 'Novo no período' },
 };
 
 function causaBadge(causa) {
@@ -69,13 +72,35 @@ function renderMainKPIs() {
         `;
     });
 
+    // Métricas explícitas "por dia útil" — a forma correta de comparar um mês
+    // fechado com um mês parcial, sem o viés de ter menos dias corridos.
+    const diaUtilMetrics = [
+        { title: 'Rec. Líquida / Dia Útil', key: 'receita_liquida', exp: false },
+        { title: 'Margem Bruta / Dia Útil', key: 'margem_bruta_rs', exp: false },
+    ];
+    const diaUtilContainer = document.getElementById('dia-util-kpi-container');
+    if (diaUtilContainer) {
+        diaUtilContainer.innerHTML = diaUtilMetrics.map(m => {
+            const valMai = (dMai[m.key] || 0) / (dMai.dias_uteis || 1);
+            const valJun = (dJun[m.key] || 0) / (dJun.dias_uteis || 1);
+            return `
+                <div class="kpi-card accent">
+                    <div class="kpi-title">${m.title}</div>
+                    <div class="kpi-val">${fmtMoney0(valJun)}</div>
+                    ${createBadge(valJun - valMai, m.exp, false)} <span class="kpi-foot">vs Mai (${dMai.dias_uteis.toFixed(1)} → ${dJun.dias_uteis.toFixed(1)} dias úteis)</span>
+                </div>
+            `;
+        }).join('');
+    }
+
     return { dMai, dJun };
 }
 
 function renderSherlockUnitPanel(dMai, dJun) {
     const sherlock = document.getElementById('sherlock-container');
     const sherlockMetrics = [
-        { title: 'Preço Tabela Médio/Un.', key: 'preco_tabela_un', exp: false },
+        { title: 'Preço Tabela Médio/Un. (SAP)', key: 'preco_tabela_un', exp: false },
+        { title: 'Divergência de Lançamento/Un.', key: 'divergencia_un', exp: false },
         { title: 'Desconto Médio/Un.', key: 'desconto_medio_un', exp: true },
         { title: 'Custo (CMV) Médio/Un.', key: 'custo_medio_un', exp: true },
         { title: 'Margem Médio/Un.', key: 'margem_un', exp: false },
@@ -104,7 +129,8 @@ function renderBridgeChart(canvasId, b, opts = {}) {
     const steps = [
         { label: labelBase, value: b.margem_base, type: 'total' },
         { label: 'Volume', value: b.efeito_volume, type: 'delta' },
-        { label: 'Preço', value: b.efeito_preco, type: 'delta' },
+        { label: 'Preço Tabela', value: b.efeito_preco_tabela, type: 'delta' },
+        { label: 'Divergência', value: b.efeito_divergencia, type: 'delta' },
         { label: 'Desconto', value: b.efeito_desconto, type: 'delta' },
         { label: 'Impostos', value: b.efeito_imposto, type: 'delta' },
         { label: 'Custo', value: b.efeito_custo, type: 'delta' },
@@ -137,8 +163,9 @@ function renderBridgeChart(canvasId, b, opts = {}) {
     const dataMin = Math.min(...cumulativeTrack);
     const dataMax = Math.max(...cumulativeTrack);
     const padding = (dataMax - dataMin) * 0.18 || dataMax * 0.1;
-    const axisMin = Math.max(0, Math.floor((dataMin - padding) / 10000) * 10000);
-    const axisMax = Math.ceil((dataMax + padding) / 10000) * 10000;
+    const step = Math.max(1, Math.pow(10, Math.floor(Math.log10(Math.max(dataMax - dataMin, 1))) - 1));
+    const axisMin = Math.max(0, Math.floor((dataMin - padding) / step) * step);
+    const axisMax = Math.ceil((dataMax + padding) / step) * step;
 
     new Chart(document.getElementById(canvasId).getContext('2d'), {
         type: 'bar',
@@ -250,6 +277,72 @@ function renderApitoPanel() {
     });
 }
 
+function renderRecomendacaoPanel() {
+    const rec = dashboardData.recomendacao;
+    const panel = document.getElementById('recomendacao-panel');
+    if (!rec) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    document.getElementById('recomendacao-title').textContent = `Suba ${fmtPct(rec.aumento_pct_sugerido)} o preço médio da cesta "${rec.segmento}"`;
+    document.getElementById('recomendacao-desc').innerHTML = `O segmento <b>${rec.segmento}</b> (${rec.qtd_skus} SKUs — os únicos onde há liberdade real de preço, já que Shopping é equalizado à concorrência) está com margem de <b>${fmtPct(rec.margem_pct_atual)}</b>, abaixo dos <b>${fmtPct(rec.margem_pct_alvo)}</b> que tinha em ${dashboardData.periodo_base}. Mantendo desconto, imposto e custo no nível atual, um aumento médio de preço de tabela recupera essa margem.`;
+
+    const grid = document.getElementById('recomendacao-grid');
+    grid.innerHTML = `
+        <div class="recomendacao-card" style="grid-column: span 1;">
+            <div class="recomendacao-hero">+${fmtPct(rec.aumento_pct_sugerido)}</div>
+            <div class="recomendacao-hero-label">Aumento médio sugerido no preço de tabela</div>
+        </div>
+        <div class="recomendacao-card">
+            <div class="kpi-title">Preço Tabela Atual → Sugerido</div>
+            <div class="kpi-val">${fmtMoney(rec.preco_tabela_un_atual)} → ${fmtMoney(rec.preco_tabela_un_sugerido)}</div>
+            <span class="kpi-foot">por unidade</span>
+        </div>
+        <div class="recomendacao-card">
+            <div class="kpi-title">Margem Estimada Adicional</div>
+            <div class="kpi-val">${fmtMoney0(rec.margem_rs_adicional_estimada)}</div>
+            <span class="kpi-foot">no volume de ${dashboardData.periodo_comp}, mantendo tudo mais igual</span>
+        </div>
+        <div class="recomendacao-card">
+            <div class="kpi-title">Causa Provável em ${dashboardData.periodo_comp}</div>
+            <div class="kpi-val" style="font-size: 16px;">${(CAUSA_MAP[rec.causa_principal_comp] || { label: rec.causa_principal_comp }).label}</div>
+            <span class="kpi-foot">fator que mais pesou nesse segmento</span>
+        </div>
+    `;
+}
+
+function renderRoiApitoPanel() {
+    const roi = dashboardData.roi_apito;
+    const panel = document.getElementById('roi-apito-panel');
+    if (!roi) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    const { promocional: p, regular: r } = roi;
+    const compensou = roi.margem_dia_maior_em === 'Promocional';
+
+    document.getElementById('roi-apito-desc').innerHTML = `Compara a Margem R$ por dia de venda desses 8 SKUs nos <b>2 dias reais do evento (18-19/06/26)</b> vs. o <b>resto de junho/26</b> em preço regular — direto pelas faturas, já que 2 desses SKUs tiveram preço promocional pontual (parte do dia, por falta de estoque nos itens principais) que não ficou registrado na VKP2. ${compensou
+        ? `<b>A promoção compensou</b>: gerou ${fmtPct(roi.diferenca_margem_dia_pct / 100)} mais margem por dia do que o resto do mês, puxada por um salto de volume.`
+        : `<b>A promoção não compensou</b>: gerou ${fmtPct(Math.abs(roi.diferenca_margem_dia_pct) / 100)} menos margem por dia do que o resto do mês — o desconto dado não foi coberto pelo volume adicional.`}`;
+
+    const compare = document.getElementById('roi-apito-compare');
+    compare.innerHTML = `
+        <div class="roi-card ${compensou ? 'winner' : ''}">
+            <div class="roi-label">Campanha (18-19/06)</div>
+            <div class="roi-val">${fmtMoney0(p.margem_dia)}</div>
+            <div class="roi-sub">margem R$/dia · ${p.quantidade_dia.toFixed(0)} un/dia · ${p.dias_distintos.toFixed(0)} dias</div>
+        </div>
+        <div class="roi-vs">VS</div>
+        <div class="roi-card ${!compensou ? 'winner' : ''}">
+            <div class="roi-label">Resto de Junho/26</div>
+            <div class="roi-val">${fmtMoney0(r.margem_dia)}</div>
+            <div class="roi-sub">margem R$/dia · ${r.quantidade_dia.toFixed(0)} un/dia · ${r.dias_distintos.toFixed(0)} dias</div>
+        </div>
+    `;
+}
+
 function renderRecentePanel() {
     const { periodo_recente, dias_decorridos_recente, bridge_recente, projecao_recente, kpis_mensais, periodo_comp } = dashboardData;
     const section = document.getElementById('recente-panel');
@@ -265,16 +358,32 @@ function renderRecentePanel() {
     const mesJunLabel = periodoLabel(dJun.periodo);
 
     document.getElementById('recente-title').textContent = `A margem em ${mesRecLabel} (parcial) já recuperou?`;
-    document.getElementById('recente-desc').innerHTML = `Dados até <b>dia ${dias_decorridos_recente}</b> de ${mesRecLabel}. Comparações em <b>R$ absoluto</b> com ${mesJunLabel} (mês fechado) são enganosas por causa dos dias faltantes — por isso o indicador principal aqui é a <b>Margem %</b>, uma razão que não é distorcida por mês incompleto.`;
+    document.getElementById('recente-desc').innerHTML = `Dados até <b>dia ${dias_decorridos_recente}</b> de ${mesRecLabel}. Em vez de comparar R$ absoluto de um mês fechado com um mês parcial (o que distorce pela quantidade de dias), tudo abaixo está normalizado por <b>dia útil</b> — ${mesJunLabel} teve ${dJun.dias_uteis.toFixed(1)} dias úteis, ${mesRecLabel} teve ${dRec.dias_uteis.toFixed(1)} até agora. Assim dá pra comparar o ritmo real, não o calendário.`;
 
     const container = document.getElementById('recente-kpi-container');
+    const diaUtilMetrics = [
+        { title: 'Rec. Líquida / Dia Útil', key: 'receita_liquida' },
+        { title: 'Margem Bruta / Dia Útil', key: 'margem_bruta_rs' },
+    ];
+    let html = diaUtilMetrics.map(m => {
+        const valJun = (dJun[m.key] || 0) / (dJun.dias_uteis || 1);
+        const valRec = (dRec[m.key] || 0) / (dRec.dias_uteis || 1);
+        return `
+            <div class="kpi-card accent">
+                <div class="kpi-title">${m.title}</div>
+                <div class="kpi-val">${fmtMoney0(valRec)}</div>
+                ${createBadge(valRec - valJun, false, false)} <span class="kpi-foot">vs ${mesJunLabel}</span>
+            </div>
+        `;
+    }).join('');
+
     const metrics = [
         { title: 'Margem Bruta (%)', key: 'margem_bruta_pct', exp: false, pct: true },
         { title: 'Preço Tabela Médio/Un.', key: 'preco_tabela_un', exp: false, pct: false },
         { title: 'Desconto Médio/Un.', key: 'desconto_medio_un', exp: true, pct: false },
         { title: 'Custo (CMV) Médio/Un.', key: 'custo_medio_un', exp: true, pct: false },
     ];
-    container.innerHTML = metrics.map(m => {
+    html += metrics.map(m => {
         const valJun = dJun[m.key] || 0;
         const valRec = dRec[m.key] || 0;
         const delta = valRec - valJun;
@@ -286,6 +395,7 @@ function renderRecentePanel() {
             </div>
         `;
     }).join('');
+    container.innerHTML = html;
 
     if (projecao_recente) {
         container.innerHTML += `
@@ -297,10 +407,12 @@ function renderRecentePanel() {
         `;
     }
 
-    renderBridgeChart('bridgeChartRecente', bridge_recente, { labelBase: `Margem ${mesJunLabel}`, labelFinal: `Margem ${mesRecLabel} (parcial)` });
+    renderBridgeChart('bridgeChartRecente', bridge_recente, { labelBase: `${mesJunLabel}/dia útil`, labelFinal: `${mesRecLabel}/dia útil (parcial)` });
 
-    const diasNoMes = projecao_recente ? projecao_recente.dias_no_mes : '?';
-    document.getElementById('recente-caveat').innerHTML = `<b>Atenção:</b> o "Volume" no gráfico acima reflete majoritariamente o mês estar incompleto (${dias_decorridos_recente} de ${diasNoMes} dias corridos), não uma queda real de demanda. Os demais efeitos (Preço, Desconto, Impostos, Custo) são comparáveis normalmente, pois são taxas médias por unidade.`;
+    const efeitoVolumeRecente = bridge_recente.efeito_volume;
+    document.getElementById('recente-caveat').innerHTML = `Como o gráfico já está em R$/dia útil, o "Volume" aqui <b>não</b> é mais um artefato do mês estar incompleto — é ritmo de venda de verdade. ${efeitoVolumeRecente < 0
+        ? `Ele está negativo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, estamos vendendo <b>menos por dia útil</b> em ${mesRecLabel} do que em ${mesJunLabel}, e isso pesa na margem tanto quanto os fatores de preço/custo.`
+        : `Ele está positivo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, o ritmo de vendas por dia útil melhorou.`}`;
 
     const tbody = document.querySelector('#recente-segmentos-table tbody');
     const linhas = [];
@@ -326,11 +438,12 @@ function renderConclusion() {
     const b = dashboardData.bridge_nacional;
     const deltaTotal = b.margem_final - b.margem_base;
     const effects = [
-        { label: 'Preço de Tabela', value: b.efeito_preco, note: 'preço médio praticado antes do desconto' },
+        { label: 'Preço Tabela (SAP)', value: b.efeito_preco_tabela, note: 'preço cadastrado no SAP (VKP2) para o item' },
+        { label: 'Divergência de Lançamento', value: b.efeito_divergencia, note: 'diferença entre o que foi lançado no pedido e o preço de tabela SAP' },
         { label: 'Desconto Comercial', value: b.efeito_desconto, note: 'percentual de desconto concedido' },
         { label: 'Custo (CMV)', value: b.efeito_custo, note: 'custo unitário do produto' },
         { label: 'Impostos', value: b.efeito_imposto, note: 'carga tributária efetiva' },
-        { label: 'Volume/Mix', value: b.efeito_volume, note: 'quantidade e mix de SKUs vendidos' },
+        { label: 'Volume/Mix', value: b.efeito_volume, note: 'ritmo de venda por dia útil e mix de SKUs' },
     ];
     const piorEfeito = [...effects].sort((a, b2) => a.value - b2.value)[0];
     const melhorEfeito = [...effects].sort((a, b2) => b2.value - a.value)[0];
@@ -345,10 +458,10 @@ function renderConclusion() {
     const list = document.getElementById('conclusion-list');
     const items = [];
 
-    items.push(`A Margem Bruta caiu <b>${fmtMoney0(Math.abs(deltaTotal))}</b> (${deltaTotal < 0 ? 'queda' : 'alta'}) de ${dashboardData.periodo_base} para ${dashboardData.periodo_comp}. O principal responsável foi <b>${piorEfeito.label}</b>, com impacto de <b>${fmtMoney0(piorEfeito.value)}</b> — relacionado a ${piorEfeito.note}.`);
+    items.push(`A Margem Bruta por dia útil caiu de <b>${fmtMoney0(b.margem_base)}/dia</b> para <b>${fmtMoney0(b.margem_final)}/dia</b> (${deltaTotal < 0 ? 'queda' : 'alta'} de <b>${fmtMoney0(Math.abs(deltaTotal))}/dia</b>) de ${dashboardData.periodo_base} para ${dashboardData.periodo_comp}. O principal responsável foi <b>${piorEfeito.label}</b>, com impacto de <b>${fmtMoney0(piorEfeito.value)}/dia</b> — relacionado a ${piorEfeito.note}.`);
 
     if (melhorEfeito.value > 0) {
-        items.push(`Por outro lado, <b>${melhorEfeito.label}</b> contribuiu positivamente em <b>${fmtMoney0(melhorEfeito.value)}</b>, amortecendo parte da queda.`);
+        items.push(`Por outro lado, <b>${melhorEfeito.label}</b> contribuiu positivamente em <b>${fmtMoney0(melhorEfeito.value)}/dia</b>, amortecendo parte da queda.`);
     }
 
     if (causaDominante) {
@@ -370,17 +483,19 @@ function renderConclusion() {
         items.push(`O SKU mais crítico foi <b>${top1.mat_cd_material} — ${top1.mat_ds_material}</b>, com queda de <b>${fmtPP(top1.delta_margem_pct)}</b> na margem, causada por <b>${(CAUSA_MAP[top1.causa_principal] || { label: top1.causa_principal }).label}</b>.`);
     }
 
-    items.push(`Recomendação: ${piorEfeito.label === 'Preço de Tabela' ? 'revisar a tabela de preços e o alçada de negociação dos SKUs ofensores antes de agir sobre custo ou desconto.' : piorEfeito.label === 'Custo (CMV)' ? 'investigar a variação de custo junto ao fornecedor/compras dos SKUs ofensores — pode ser reposição de estoque a custo mais alto.' : piorEfeito.label === 'Desconto Comercial' ? 'auditar as condições comerciais e alçadas de desconto aplicadas nos SKUs ofensores.' : 'aprofundar a investigação no fator apontado como principal driver.'}`);
+    const recMap = {
+        'Preço Tabela (SAP)': 'revisar a tabela de preços cadastrada no SAP e a alçada de negociação dos SKUs ofensores antes de agir sobre custo ou desconto — ver plano de ação abaixo.',
+        'Divergência de Lançamento': 'auditar como os pedidos estão sendo lançados — o preço no pedido está saindo diferente do que está cadastrado no SAP.',
+        'Custo (CMV)': 'investigar a variação de custo junto ao fornecedor/compras dos SKUs ofensores — pode ser reposição de estoque a custo mais alto.',
+        'Desconto Comercial': 'auditar as condições comerciais e alçadas de desconto aplicadas nos SKUs ofensores.',
+    };
+    items.push(`Recomendação: ${recMap[piorEfeito.label] || 'aprofundar a investigação no fator apontado como principal driver.'}`);
 
     list.innerHTML = items.map(i => `<li>${i}</li>`).join('');
 }
 
 function renderUfTable() {
     const { analise_uf } = dashboardData;
-    const [mesComp] = dashboardData.periodo_comp.split('/');
-    const [mesBase] = dashboardData.periodo_base.split('/');
-    const mComp = parseInt(mesComp, 10);
-    const mBase = parseInt(mesBase, 10);
     const tbody = document.querySelector('#uf-table tbody');
     tbody.innerHTML = '';
 
@@ -388,9 +503,9 @@ function renderUfTable() {
         tbody.innerHTML += `
             <tr>
                 <td><strong>${uf.cen_sg_uf_centro}</strong></td>
-                <td>${fmtMoney0(uf[`receita_liquida_${mComp}`])}</td>
-                <td>${fmtPct(uf[`margem_pct_${mBase}`])}</td>
-                <td>${fmtPct(uf[`margem_pct_${mComp}`])}</td>
+                <td>${fmtMoney0(uf.receita_liquida_comp)}</td>
+                <td>${fmtPct(uf.margem_pct_base)}</td>
+                <td>${fmtPct(uf.margem_pct_comp)}</td>
                 <td>${createBadge(uf.delta_margem_pct, false, true)}</td>
                 <td>${causaBadge(uf.causa_principal)}</td>
             </tr>
@@ -400,10 +515,6 @@ function renderUfTable() {
 
 function renderSkuTable() {
     const { ofensores_skus } = dashboardData;
-    const [mesComp] = dashboardData.periodo_comp.split('/');
-    const [mesBase] = dashboardData.periodo_base.split('/');
-    const mComp = parseInt(mesComp, 10);
-    const mBase = parseInt(mesBase, 10);
     const tbody = document.querySelector('#sku-table tbody');
     tbody.innerHTML = '';
 
@@ -414,17 +525,171 @@ function renderSkuTable() {
                 <td><strong>${sku.mat_cd_material}</strong></td>
                 <td style="max-width: 220px; overflow: hidden; text-overflow: ellipsis;">${sku.mat_ds_material}</td>
                 <td><span class="segmento-tag ${segClasse}">${sku.segmento}</span></td>
-                <td>${fmtMoney0(sku[`receita_bruta_${mComp}`])}</td>
-                <td>${fmtPct(sku[`margem_pct_${mBase}`])}</td>
-                <td>${fmtPct(sku[`margem_pct_${mComp}`])}</td>
+                <td>${fmtMoney0(sku.receita_bruta_comp)}</td>
+                <td>${fmtPct(sku.margem_pct_base)}</td>
+                <td>${fmtPct(sku.margem_pct_comp)}</td>
                 <td>${createBadge(sku.delta_margem_pct, false, true)}</td>
-                <td>${fmtMoney(sku[`preco_tabela_un_${mBase}`])}</td>
-                <td>${fmtMoney(sku[`preco_tabela_un_${mComp}`])}</td>
-                <td>${fmtMoney(sku[`custo_un_${mBase}`])}</td>
-                <td>${fmtMoney(sku[`custo_un_${mComp}`])}</td>
+                <td>${fmtMoney(sku.preco_tabela_un_base)}</td>
+                <td>${fmtMoney(sku.preco_tabela_un_comp)}</td>
+                <td>${fmtMoney(sku.custo_un_base)}</td>
+                <td>${fmtMoney(sku.custo_un_comp)}</td>
                 <td>${causaBadge(sku.causa_principal)}</td>
             </tr>
         `;
+    });
+}
+
+const AUDITORIA_CORES = ['#00502F', '#C9A600', '#B3261E', '#3730A3', '#0E7490', '#9A3412', '#6B21A8', '#0F6B3A'];
+const AUDITORIA_METRICAS = {
+    margem_pct: { label: 'Margem %', fmt: (v) => fmtPct(v) },
+    preco_tabela_un: { label: 'Preço Tabela (R$/un)', fmt: (v) => fmtMoney(v) },
+    custo_un: { label: 'Custo/Un (R$)', fmt: (v) => fmtMoney(v) },
+    quantidade_vendida: { label: 'Quantidade Vendida', fmt: (v) => `${v.toFixed(0)} un` },
+};
+
+let auditoriaState = null;
+
+function renderAuditoriaPanel() {
+    const { ofensores_skus_recente, tendencia_diaria_skus, periodo_comp, periodo_recente } = dashboardData;
+    const panel = document.getElementById('auditoria-panel');
+    if (!ofensores_skus_recente || !ofensores_skus_recente.length || !tendencia_diaria_skus || !tendencia_diaria_skus.length) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    const mesJunLabel = periodoLabel(dashboardData.kpis_mensais.find(d => `${d.mes}` === periodo_comp.split('/')[0].replace(/^0/, '') && `${d.ano}` === periodo_comp.split('/')[1]).periodo);
+    const mesRecLabel = periodo_recente ? periodoLabel(`${periodo_recente.split('/')[1]}-${periodo_recente.split('/')[0]}`) : '';
+    document.getElementById('auditoria-title').textContent = `Corrediças: ${mesJunLabel} vs. ${mesRecLabel}, item a item`;
+
+    const tendenciaPorSku = {};
+    tendencia_diaria_skus.forEach(p => {
+        if (!tendenciaPorSku[p.mat_cd_material]) tendenciaPorSku[p.mat_cd_material] = [];
+        tendenciaPorSku[p.mat_cd_material].push(p);
+    });
+    const todasDatas = [...new Set(tendencia_diaria_skus.map(p => p.data))].sort();
+
+    const itensOrdenados = [...ofensores_skus_recente];
+    const CAUSAS_SEM_SERIE_UTIL = ['Novo no período', 'Parou de vender no período'];
+    const piores3 = itensOrdenados
+        .filter(s => !CAUSAS_SEM_SERIE_UTIL.includes(s.causa_principal))
+        .slice(0, 3)
+        .map(s => s.mat_cd_material);
+
+    auditoriaState = {
+        itens: itensOrdenados,
+        tendenciaPorSku,
+        todasDatas,
+        selecionados: new Set(piores3),
+        metrica: 'margem_pct',
+        busca: '',
+    };
+
+    document.getElementById('auditoria-metric-toggle').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-metric]');
+        if (!btn) return;
+        document.querySelectorAll('#auditoria-metric-toggle button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        auditoriaState.metrica = btn.dataset.metric;
+        _renderAuditoriaChart();
+    });
+
+    document.getElementById('auditoria-search').addEventListener('input', (e) => {
+        auditoriaState.busca = e.target.value.trim().toLowerCase();
+        _renderAuditoriaTable();
+    });
+
+    _renderAuditoriaTable();
+    _renderAuditoriaChart();
+}
+
+function _renderAuditoriaTable() {
+    const { itens, busca, selecionados } = auditoriaState;
+    const tbody = document.querySelector('#auditoria-table tbody');
+    const filtrados = busca
+        ? itens.filter(s => s.mat_cd_material.toLowerCase().includes(busca) || s.mat_ds_material.toLowerCase().includes(busca))
+        : itens;
+
+    tbody.innerHTML = filtrados.map(sku => {
+        const segClasse = sku.segmento === 'Shopping' ? 'segmento-shopping' : 'segmento-nao-shopping';
+        const marcado = selecionados.has(sku.mat_cd_material);
+        return `
+            <tr data-sku="${sku.mat_cd_material}" class="${marcado ? 'selecionado' : ''}">
+                <td><input type="checkbox" class="auditoria-checkbox" ${marcado ? 'checked' : ''}></td>
+                <td><strong>${sku.mat_cd_material}</strong></td>
+                <td style="max-width: 240px; overflow: hidden; text-overflow: ellipsis;">${sku.mat_ds_material}</td>
+                <td><span class="segmento-tag ${segClasse}">${sku.segmento}</span></td>
+                <td>${fmtMoney0(sku.receita_bruta_comp)}</td>
+                <td>${fmtPct(sku.margem_pct_base)}</td>
+                <td>${fmtPct(sku.margem_pct_comp)}</td>
+                <td>${createBadge(sku.delta_margem_pct, false, true)}</td>
+                <td>${causaBadge(sku.causa_principal)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    tbody.querySelectorAll('tr').forEach(tr => {
+        tr.addEventListener('click', (e) => {
+            const sku = tr.dataset.sku;
+            if (e.target.tagName !== 'INPUT') {
+                const cb = tr.querySelector('input');
+                cb.checked = !cb.checked;
+            }
+            const checked = tr.querySelector('input').checked;
+            if (checked) auditoriaState.selecionados.add(sku); else auditoriaState.selecionados.delete(sku);
+            tr.classList.toggle('selecionado', checked);
+            _renderAuditoriaChart();
+        });
+    });
+}
+
+function _renderAuditoriaChart() {
+    const { tendenciaPorSku, todasDatas, selecionados, metrica, itens } = auditoriaState;
+    const meta = AUDITORIA_METRICAS[metrica];
+    const skusSelecionados = [...selecionados];
+
+    const hint = document.getElementById('auditoria-chart-hint');
+    hint.innerHTML = skusSelecionados.length
+        ? `Mostrando <b>${meta.label}</b> por dia para ${skusSelecionados.length} item(ns) selecionado(s). A campanha "Antes do Apito" rodou nos dias 18-19/06.`
+        : `Selecione um ou mais itens na tabela abaixo pra ver a série diária de <b>${meta.label}</b>.`;
+
+    const datasets = skusSelecionados.map((sku, i) => {
+        const item = itens.find(s => s.mat_cd_material === sku);
+        const pontos = tendenciaPorSku[sku] || [];
+        const porData = {};
+        pontos.forEach(p => { porData[p.data] = p[metrica]; });
+        return {
+            label: `${sku} — ${item ? item.mat_ds_material.slice(0, 28) : ''}`,
+            data: todasDatas.map(d => (d in porData ? porData[d] : null)),
+            borderColor: AUDITORIA_CORES[i % AUDITORIA_CORES.length],
+            backgroundColor: AUDITORIA_CORES[i % AUDITORIA_CORES.length],
+            spanGaps: true,
+            tension: 0.25,
+            pointRadius: 2,
+            borderWidth: 2,
+        };
+    });
+
+    if (window._auditoriaChartInstance) {
+        window._auditoriaChartInstance.destroy();
+    }
+    window._auditoriaChartInstance = new Chart(document.getElementById('auditoriaChart').getContext('2d'), {
+        type: 'line',
+        data: {
+            labels: todasDatas.map(d => {
+                const [, m, day] = d.split('-');
+                return `${day}/${m}`;
+            }),
+            datasets,
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10.5 } } } },
+            scales: {
+                y: { ticks: { callback: (v) => meta.fmt(v), font: { size: 11 } }, grid: { color: '#EEF2EF' } },
+                x: { grid: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 16 } }
+            }
+        }
     });
 }
 
@@ -457,11 +722,14 @@ function renderTrendChart() {
 document.addEventListener('DOMContentLoaded', () => {
     const { dMai, dJun } = renderMainKPIs();
     renderSherlockUnitPanel(dMai, dJun);
-    renderBridgeChart('bridgeChart', dashboardData.bridge_nacional);
+    renderBridgeChart('bridgeChart', dashboardData.bridge_nacional, { labelBase: 'Mai/dia útil', labelFinal: 'Jun/dia útil' });
     renderConclusion();
+    renderRecomendacaoPanel();
     renderShoppingPanel();
     renderApitoPanel();
+    renderRoiApitoPanel();
     renderRecentePanel();
+    renderAuditoriaPanel();
     renderUfTable();
     renderSkuTable();
     renderTrendChart();
