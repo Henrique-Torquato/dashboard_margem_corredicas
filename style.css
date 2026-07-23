@@ -158,6 +158,24 @@ tbody tr:last-child td { border-bottom: none; }
 .recomendacao-hero { font-size: 34px; font-weight: 800; color: var(--accent); letter-spacing: -0.5px; }
 .recomendacao-hero-label { font-size: 13px; color: rgba(255,255,255,0.75); margin-top: 6px; }
 
+/* Navegação por abas */
+.tab-page { display: none; }
+.tab-page.active { display: block; }
+
+/* Toggle Média Dia / Total */
+.modo-toggle {
+    display: inline-flex; align-items: center; gap: 10px; background: var(--bg-panel);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 8px 14px;
+    margin-bottom: 20px; box-shadow: var(--shadow-sm);
+}
+.modo-toggle-label { font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+.modo-toggle button {
+    border: none; background: var(--neutral-bg); padding: 7px 14px; border-radius: 7px; font-size: 12.5px;
+    font-weight: 700; color: var(--text-muted); cursor: pointer; font-family: inherit; transition: 0.15s;
+}
+.modo-toggle button:hover { color: var(--text-main); }
+.modo-toggle button.active { background: var(--primary); color: white; }
+
 /* Auditoria por item */
 .auditoria-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .auditoria-search {

@@ -40,7 +40,7 @@ function periodoLabel(p) {
     return `${nomes[parseInt(mes, 10)]}/${ano.slice(2)}`;
 }
 
-function renderMainKPIs() {
+function renderMainKPIs(modo) {
     const { kpis_mensais, periodo_base, periodo_comp } = dashboardData;
     const dMai = kpis_mensais.find(d => `${d.mes}` === periodo_base.split('/')[0].replace(/^0/, '') && `${d.ano}` === periodo_base.split('/')[1]);
     const dJun = kpis_mensais.find(d => `${d.mes}` === periodo_comp.split('/')[0].replace(/^0/, '') && `${d.ano}` === periodo_comp.split('/')[1]);
@@ -48,50 +48,33 @@ function renderMainKPIs() {
     document.getElementById('header-subtitle').textContent = `Análise de Causa-Raiz | ${periodoLabel(dMai.periodo)}/${dMai.ano} vs. ${periodoLabel(dJun.periodo)}`;
     document.getElementById('bridge-title').textContent = `Por que a margem caiu de ${periodoLabel(dMai.periodo)} para ${periodoLabel(dJun.periodo)}?`;
 
+    const ehDia = modo === 'dia';
+    const sufixo = ehDia ? '/Dia Útil' : '';
+    const rodape = ehDia ? `vs Mai (${dMai.dias_uteis.toFixed(1)} → ${dJun.dias_uteis.toFixed(1)} dias úteis)` : 'vs Mai (total do período)';
+
     const metrics = [
-        { title: 'Rec. Líquida', key: 'receita_liquida', exp: false, pct: false },
-        { title: 'CMV Total', key: 'cmv', exp: true, pct: false },
-        { title: 'Margem Bruta (R$)', key: 'margem_bruta_rs', exp: false, pct: false },
-        { title: 'Margem Bruta (%)', key: 'margem_bruta_pct', exp: false, pct: true },
-        { title: 'Desconto Comercial (%)', key: 'desconto_pct', exp: true, pct: true },
+        { title: `Rec. Líquida${sufixo}`, key: 'receita_liquida', exp: false, pct: false, diaUtil: true },
+        { title: `CMV Total${sufixo}`, key: 'cmv', exp: true, pct: false, diaUtil: true },
+        { title: `Margem Bruta${sufixo} (R$)`, key: 'margem_bruta_rs', exp: false, pct: false, diaUtil: true },
+        { title: 'Margem Bruta (%)', key: 'margem_bruta_pct', exp: false, pct: true, diaUtil: false },
+        { title: 'Desconto Comercial (%)', key: 'desconto_pct', exp: true, pct: true, diaUtil: false },
     ];
 
     const container = document.getElementById('dre-kpi-container');
-    container.innerHTML = '';
-    metrics.forEach(m => {
-        const valMai = dMai[m.key] || 0;
-        const valJun = dJun[m.key] || 0;
-        let displayDelta = m.pct ? (valJun - valMai) : (valJun - valMai);
-
-        container.innerHTML += `
+    container.innerHTML = metrics.map(m => {
+        const divisorMai = (m.diaUtil && ehDia) ? (dMai.dias_uteis || 1) : 1;
+        const divisorJun = (m.diaUtil && ehDia) ? (dJun.dias_uteis || 1) : 1;
+        const valMai = (dMai[m.key] || 0) / divisorMai;
+        const valJun = (dJun[m.key] || 0) / divisorJun;
+        const displayDelta = valJun - valMai;
+        return `
             <div class="kpi-card">
                 <div class="kpi-title">${m.title}</div>
                 <div class="kpi-val">${m.pct ? fmtPct(valJun) : fmtMoney0(valJun)}</div>
-                ${createBadge(displayDelta, m.exp, m.pct)} <span class="kpi-foot">${m.pct ? '' : 'vs Mai'}</span>
+                ${createBadge(displayDelta, m.exp, m.pct)} <span class="kpi-foot">${m.pct ? '' : (m.diaUtil ? rodape : 'vs Mai')}</span>
             </div>
         `;
-    });
-
-    // Métricas explícitas "por dia útil" — a forma correta de comparar um mês
-    // fechado com um mês parcial, sem o viés de ter menos dias corridos.
-    const diaUtilMetrics = [
-        { title: 'Rec. Líquida / Dia Útil', key: 'receita_liquida', exp: false },
-        { title: 'Margem Bruta / Dia Útil', key: 'margem_bruta_rs', exp: false },
-    ];
-    const diaUtilContainer = document.getElementById('dia-util-kpi-container');
-    if (diaUtilContainer) {
-        diaUtilContainer.innerHTML = diaUtilMetrics.map(m => {
-            const valMai = (dMai[m.key] || 0) / (dMai.dias_uteis || 1);
-            const valJun = (dJun[m.key] || 0) / (dJun.dias_uteis || 1);
-            return `
-                <div class="kpi-card accent">
-                    <div class="kpi-title">${m.title}</div>
-                    <div class="kpi-val">${fmtMoney0(valJun)}</div>
-                    ${createBadge(valJun - valMai, m.exp, false)} <span class="kpi-foot">vs Mai (${dMai.dias_uteis.toFixed(1)} → ${dJun.dias_uteis.toFixed(1)} dias úteis)</span>
-                </div>
-            `;
-        }).join('');
-    }
+    }).join('');
 
     return { dMai, dJun };
 }
@@ -122,7 +105,8 @@ function renderSherlockUnitPanel(dMai, dJun) {
     });
 }
 
-function renderBridgeChart(canvasId, b, opts = {}) {
+function renderBridgeChart(canvasId, bridgeNested, modo, opts = {}) {
+    const b = bridgeNested[modo] || bridgeNested;
     const labelBase = opts.labelBase || 'Margem Mai';
     const labelFinal = opts.labelFinal || 'Margem Jun';
     const compact = !!opts.compact;
@@ -166,6 +150,9 @@ function renderBridgeChart(canvasId, b, opts = {}) {
     const step = Math.max(1, Math.pow(10, Math.floor(Math.log10(Math.max(dataMax - dataMin, 1))) - 1));
     const axisMin = Math.max(0, Math.floor((dataMin - padding) / step) * step);
     const axisMax = Math.ceil((dataMax + padding) / step) * step;
+
+    const existente = Chart.getChart(canvasId);
+    if (existente) existente.destroy();
 
     new Chart(document.getElementById(canvasId).getContext('2d'), {
         type: 'bar',
@@ -213,7 +200,7 @@ function renderBridgeChart(canvasId, b, opts = {}) {
     });
 }
 
-function renderSegmentPanel(opts) {
+function renderSegmentPanel(opts, modo) {
     const { segmentos, nomeA, nomeB, classeA, classeB, kpiContainerId, chartTitleId1, chartTitleId2, chartCanvasId1, chartCanvasId2, descId, descBuilder } = opts;
     if (!segmentos) return null;
     const a = segmentos[nomeA];
@@ -224,8 +211,8 @@ function renderSegmentPanel(opts) {
     const buildCard = (nome, s, corClasse) => `
         <div class="kpi-card accent">
             <div class="kpi-title"><span class="segmento-tag ${corClasse}">${nome}</span> · ${s.qtd_skus} SKUs</div>
-            <div class="kpi-val">${fmtMoney0(s.delta_margem_rs)}</div>
-            <span class="kpi-foot">Δ Margem no período · ${s.participacao_no_delta_total_pct.toFixed(1)}% da queda total</span>
+            <div class="kpi-val">${fmtMoney0(s[modo].delta_margem_rs)}</div>
+            <span class="kpi-foot">Δ Margem no período · ${s[modo].participacao_no_delta_total_pct.toFixed(1)}% da queda total</span>
             <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
                 ${causaBadge(s.causa_principal)}
                 <span class="causa-badge causa-none" style="background:var(--neutral-bg); color:var(--neutral-text);">${s.participacao_receita_comp_pct.toFixed(1)}% da receita</span>
@@ -237,17 +224,17 @@ function renderSegmentPanel(opts) {
     document.getElementById(chartTitleId1).textContent = `${nomeA} — ${a.qtd_skus} SKUs (${a.participacao_receita_comp_pct.toFixed(1)}% da receita)`;
     document.getElementById(chartTitleId2).textContent = `${nomeB} — ${b.qtd_skus} SKUs (${b.participacao_receita_comp_pct.toFixed(1)}% da receita)`;
 
-    renderBridgeChart(chartCanvasId1, a, { compact: true });
-    renderBridgeChart(chartCanvasId2, b, { compact: true });
+    renderBridgeChart(chartCanvasId1, a, modo, { compact: true });
+    renderBridgeChart(chartCanvasId2, b, modo, { compact: true });
 
-    const dominante = b.participacao_no_delta_total_pct > a.participacao_no_delta_total_pct ? { nome: nomeB, obj: b } : { nome: nomeA, obj: a };
+    const dominante = b[modo].participacao_no_delta_total_pct > a[modo].participacao_no_delta_total_pct ? { nome: nomeB, obj: b } : { nome: nomeA, obj: a };
     if (descId) {
         document.getElementById(descId).innerHTML = descBuilder(dominante);
     }
     return { a, b, dominante };
 }
 
-function renderShoppingPanel() {
+function renderShoppingPanel(modo) {
     return renderSegmentPanel({
         segmentos: dashboardData.segmentos_shopping,
         nomeA: 'Shopping', nomeB: 'Não Shopping',
@@ -256,11 +243,11 @@ function renderShoppingPanel() {
         chartTitleId1: 'shopping-chart-title-1', chartTitleId2: 'shopping-chart-title-2',
         chartCanvasId1: 'bridgeChartShopping', chartCanvasId2: 'bridgeChartNaoShopping',
         descId: 'shopping-desc',
-        descBuilder: (dom) => `Os SKUs marcados como <b>"produto_shopping"</b> têm preço ajustado para acompanhar a concorrência. Isolando o efeito: <b>${dom.nome}</b> responde por <b>${dom.obj.participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, com causa principal em <b>${(CAUSA_MAP[dom.obj.causa_principal] || { label: dom.obj.causa_principal }).label}</b>. Atenção: os efeitos de cada segmento não somam linearmente ao bridge nacional — parte da diferença é mix de receita entre os dois grupos, não apenas variação de preço/custo dentro de cada um.`,
-    });
+        descBuilder: (dom) => `Os SKUs marcados como <b>"produto_shopping"</b> têm preço ajustado para acompanhar a concorrência. Isolando o efeito: <b>${dom.nome}</b> responde por <b>${dom.obj[modo].participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, com causa principal em <b>${(CAUSA_MAP[dom.obj.causa_principal] || { label: dom.obj.causa_principal }).label}</b>. Atenção: os efeitos de cada segmento não somam linearmente ao bridge nacional — parte da diferença é mix de receita entre os dois grupos, não apenas variação de preço/custo dentro de cada um.`,
+    }, modo);
 }
 
-function renderApitoPanel() {
+function renderApitoPanel(modo) {
     const overlap = dashboardData.campanha_apito_overlap;
     const overlapTxt = overlap && overlap.n_apito_total
         ? ` Dos ${overlap.n_apito_total} SKUs da campanha, ${overlap.n_apito_e_shopping} também estão marcados como "Shopping" — ou seja, boa parte do efeito de preço visto no painel Shopping vem justamente dessa campanha.`
@@ -273,8 +260,8 @@ function renderApitoPanel() {
         chartTitleId1: 'apito-chart-title-1', chartTitleId2: 'apito-chart-title-2',
         chartCanvasId1: 'bridgeChartApito', chartCanvasId2: 'bridgeChartApitoDemais',
         descId: 'apito-desc',
-        descBuilder: (dom) => `Preço específico aplicado a 8 SKUs de corrediças (5091767, 5091768, 5091769, 5091770, 5091771, 5091772, 5055299, 5081050) na campanha "Antes do Apito". Isolando o efeito: <b>${dom.nome}</b> responde por <b>${dom.obj.participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, com causa principal em <b>${(CAUSA_MAP[dom.obj.causa_principal] || { label: dom.obj.causa_principal }).label}</b>.${overlapTxt}`,
-    });
+        descBuilder: (dom) => `Preço específico aplicado a 8 SKUs de corrediças (5091767, 5091768, 5091769, 5091770, 5091771, 5091772, 5055299, 5081050) na campanha "Antes do Apito". Isolando o efeito: <b>${dom.nome}</b> responde por <b>${dom.obj[modo].participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, com causa principal em <b>${(CAUSA_MAP[dom.obj.causa_principal] || { label: dom.obj.causa_principal }).label}</b>.${overlapTxt}`,
+    }, modo);
 }
 
 function renderRecomendacaoPanel() {
@@ -343,7 +330,7 @@ function renderRoiApitoPanel() {
     `;
 }
 
-function renderRecentePanel() {
+function renderRecentePanel(modo) {
     const { periodo_recente, dias_decorridos_recente, bridge_recente, projecao_recente, kpis_mensais, periodo_comp } = dashboardData;
     const section = document.getElementById('recente-panel');
     if (!periodo_recente || !bridge_recente) {
@@ -351,6 +338,7 @@ function renderRecentePanel() {
         return;
     }
 
+    const ehDia = modo === 'dia';
     const [mesRecStr, anoRecStr] = periodo_recente.split('/');
     const dJun = kpis_mensais.find(d => `${d.mes}` === periodo_comp.split('/')[0].replace(/^0/, '') && `${d.ano}` === periodo_comp.split('/')[1]);
     const dRec = kpis_mensais.find(d => `${d.mes}` === mesRecStr.replace(/^0/, '') && `${d.ano}` === anoRecStr);
@@ -358,16 +346,20 @@ function renderRecentePanel() {
     const mesJunLabel = periodoLabel(dJun.periodo);
 
     document.getElementById('recente-title').textContent = `A margem em ${mesRecLabel} (parcial) já recuperou?`;
-    document.getElementById('recente-desc').innerHTML = `Dados até <b>dia ${dias_decorridos_recente}</b> de ${mesRecLabel}. Em vez de comparar R$ absoluto de um mês fechado com um mês parcial (o que distorce pela quantidade de dias), tudo abaixo está normalizado por <b>dia útil</b> — ${mesJunLabel} teve ${dJun.dias_uteis.toFixed(1)} dias úteis, ${mesRecLabel} teve ${dRec.dias_uteis.toFixed(1)} até agora. Assim dá pra comparar o ritmo real, não o calendário.`;
+    document.getElementById('recente-desc').innerHTML = ehDia
+        ? `Dados até <b>dia ${dias_decorridos_recente}</b> de ${mesRecLabel}. Em vez de comparar R$ absoluto de um mês fechado com um mês parcial (o que distorce pela quantidade de dias), tudo abaixo está normalizado por <b>dia útil</b> — ${mesJunLabel} teve ${dJun.dias_uteis.toFixed(1)} dias úteis, ${mesRecLabel} teve ${dRec.dias_uteis.toFixed(1)} até agora. Assim dá pra comparar o ritmo real, não o calendário.`
+        : `Dados até <b>dia ${dias_decorridos_recente}</b> de ${mesRecLabel}. <b>Atenção:</b> abaixo está em R$ total do período — como ${mesRecLabel} ainda não fechou, os totais não são diretamente comparáveis a ${mesJunLabel} (mês fechado). Troque pra "Média Dia Útil" no topo pra uma comparação justa.`;
 
     const container = document.getElementById('recente-kpi-container');
     const diaUtilMetrics = [
-        { title: 'Rec. Líquida / Dia Útil', key: 'receita_liquida' },
-        { title: 'Margem Bruta / Dia Útil', key: 'margem_bruta_rs' },
+        { title: `Rec. Líquida${ehDia ? ' / Dia Útil' : ''}`, key: 'receita_liquida' },
+        { title: `Margem Bruta${ehDia ? ' / Dia Útil' : ''} (R$)`, key: 'margem_bruta_rs' },
     ];
     let html = diaUtilMetrics.map(m => {
-        const valJun = (dJun[m.key] || 0) / (dJun.dias_uteis || 1);
-        const valRec = (dRec[m.key] || 0) / (dRec.dias_uteis || 1);
+        const divJun = ehDia ? (dJun.dias_uteis || 1) : 1;
+        const divRec = ehDia ? (dRec.dias_uteis || 1) : 1;
+        const valJun = (dJun[m.key] || 0) / divJun;
+        const valRec = (dRec[m.key] || 0) / divRec;
         return `
             <div class="kpi-card accent">
                 <div class="kpi-title">${m.title}</div>
@@ -397,7 +389,7 @@ function renderRecentePanel() {
     }).join('');
     container.innerHTML = html;
 
-    if (projecao_recente) {
+    if (projecao_recente && ehDia) {
         container.innerHTML += `
             <div class="kpi-card accent">
                 <div class="kpi-title">Projeção ${mesRecLabel} (ritmo atual)</div>
@@ -407,12 +399,16 @@ function renderRecentePanel() {
         `;
     }
 
-    renderBridgeChart('bridgeChartRecente', bridge_recente, { labelBase: `${mesJunLabel}/dia útil`, labelFinal: `${mesRecLabel}/dia útil (parcial)` });
+    const labelBase = ehDia ? `${mesJunLabel}/dia útil` : `${mesJunLabel} (total)`;
+    const labelFinal = ehDia ? `${mesRecLabel}/dia útil (parcial)` : `${mesRecLabel} (total, parcial)`;
+    renderBridgeChart('bridgeChartRecente', bridge_recente, modo, { labelBase, labelFinal });
 
-    const efeitoVolumeRecente = bridge_recente.efeito_volume;
-    document.getElementById('recente-caveat').innerHTML = `Como o gráfico já está em R$/dia útil, o "Volume" aqui <b>não</b> é mais um artefato do mês estar incompleto — é ritmo de venda de verdade. ${efeitoVolumeRecente < 0
-        ? `Ele está negativo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, estamos vendendo <b>menos por dia útil</b> em ${mesRecLabel} do que em ${mesJunLabel}, e isso pesa na margem tanto quanto os fatores de preço/custo.`
-        : `Ele está positivo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, o ritmo de vendas por dia útil melhorou.`}`;
+    const efeitoVolumeRecente = bridge_recente[modo].efeito_volume;
+    document.getElementById('recente-caveat').innerHTML = ehDia
+        ? `Como o gráfico já está em R$/dia útil, o "Volume" aqui <b>não</b> é mais um artefato do mês estar incompleto — é ritmo de venda de verdade. ${efeitoVolumeRecente < 0
+            ? `Ele está negativo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, estamos vendendo <b>menos por dia útil</b> em ${mesRecLabel} do que em ${mesJunLabel}, e isso pesa na margem tanto quanto os fatores de preço/custo.`
+            : `Ele está positivo (${fmtMoney0(efeitoVolumeRecente)}/dia), ou seja, o ritmo de vendas por dia útil melhorou.`}`
+        : `<b>Atenção:</b> em R$ total, o "Volume" aqui (${fmtMoney0(efeitoVolumeRecente)}) reflete em boa parte o mês ainda não ter fechado — não é comparável a uma queda real de demanda. Use "Média Dia Útil" pra isolar o efeito de calendário.`;
 
     const tbody = document.querySelector('#recente-segmentos-table tbody');
     const linhas = [];
@@ -427,15 +423,16 @@ function renderRecentePanel() {
         <tr>
             <td>${l.corte}</td>
             <td><strong>${l.nome}</strong></td>
-            <td>${createBadge(l.s.delta_margem_rs, false, false)}</td>
-            <td>${l.s.participacao_no_delta_total_pct.toFixed(1)}%</td>
+            <td>${createBadge(l.s[modo].delta_margem_rs, false, false)}</td>
+            <td>${l.s[modo].participacao_no_delta_total_pct.toFixed(1)}%</td>
             <td>${causaBadge(l.s.causa_principal)}</td>
         </tr>
     `).join('');
 }
 
-function renderConclusion() {
-    const b = dashboardData.bridge_nacional;
+function renderConclusion(modo) {
+    const b = dashboardData.bridge_nacional[modo];
+    const sufixo = modo === 'dia' ? '/dia' : '';
     const deltaTotal = b.margem_final - b.margem_base;
     const effects = [
         { label: 'Preço Tabela (SAP)', value: b.efeito_preco_tabela, note: 'preço cadastrado no SAP (VKP2) para o item' },
@@ -458,10 +455,11 @@ function renderConclusion() {
     const list = document.getElementById('conclusion-list');
     const items = [];
 
-    items.push(`A Margem Bruta por dia útil caiu de <b>${fmtMoney0(b.margem_base)}/dia</b> para <b>${fmtMoney0(b.margem_final)}/dia</b> (${deltaTotal < 0 ? 'queda' : 'alta'} de <b>${fmtMoney0(Math.abs(deltaTotal))}/dia</b>) de ${dashboardData.periodo_base} para ${dashboardData.periodo_comp}. O principal responsável foi <b>${piorEfeito.label}</b>, com impacto de <b>${fmtMoney0(piorEfeito.value)}/dia</b> — relacionado a ${piorEfeito.note}.`);
+    const tituloMetrica = modo === 'dia' ? 'A Margem Bruta por dia útil' : 'A Margem Bruta total do período';
+    items.push(`${tituloMetrica} caiu de <b>${fmtMoney0(b.margem_base)}${sufixo}</b> para <b>${fmtMoney0(b.margem_final)}${sufixo}</b> (${deltaTotal < 0 ? 'queda' : 'alta'} de <b>${fmtMoney0(Math.abs(deltaTotal))}${sufixo}</b>) de ${dashboardData.periodo_base} para ${dashboardData.periodo_comp}. O principal responsável foi <b>${piorEfeito.label}</b>, com impacto de <b>${fmtMoney0(piorEfeito.value)}${sufixo}</b> — relacionado a ${piorEfeito.note}.`);
 
     if (melhorEfeito.value > 0) {
-        items.push(`Por outro lado, <b>${melhorEfeito.label}</b> contribuiu positivamente em <b>${fmtMoney0(melhorEfeito.value)}/dia</b>, amortecendo parte da queda.`);
+        items.push(`Por outro lado, <b>${melhorEfeito.label}</b> contribuiu positivamente em <b>${fmtMoney0(melhorEfeito.value)}${sufixo}</b>, amortecendo parte da queda.`);
     }
 
     if (causaDominante) {
@@ -473,9 +471,9 @@ function renderConclusion() {
     if (seg && seg['Shopping'] && seg['Não Shopping']) {
         const ns = seg['Não Shopping'];
         const sh = seg['Shopping'];
-        const dominante = ns.participacao_no_delta_total_pct > sh.participacao_no_delta_total_pct ? ns : sh;
+        const dominante = ns[modo].participacao_no_delta_total_pct > sh[modo].participacao_no_delta_total_pct ? ns : sh;
         const nomeDominante = dominante === ns ? 'Não Shopping' : 'Shopping';
-        items.push(`Separando os itens com preço equalizado à concorrência (Shopping): <b>${nomeDominante}</b> concentra <b>${dominante.participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, e sua causa principal é <b>${(CAUSA_MAP[dominante.causa_principal] || { label: dominante.causa_principal }).label}</b> — ver painel "Shopping vs. Não Shopping" abaixo.`);
+        items.push(`Separando os itens com preço equalizado à concorrência (Shopping): <b>${nomeDominante}</b> concentra <b>${dominante[modo].participacao_no_delta_total_pct.toFixed(1)}%</b> da queda total de margem, e sua causa principal é <b>${(CAUSA_MAP[dominante.causa_principal] || { label: dominante.causa_principal }).label}</b> — ver painel "Shopping vs. Não Shopping" abaixo.`);
     }
 
     const top1 = ofensores[0];
@@ -944,18 +942,76 @@ function renderTrendChart() {
     });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    const { dMai, dJun } = renderMainKPIs();
+// ==========================================================================
+// NAVEGAÇÃO POR ABAS + TOGGLE MÉDIA DIA / TOTAL
+// ==========================================================================
+
+const CANVAS_POR_ABA = {
+    geral: ['trendChart'],
+    maijun: ['bridgeChart', 'bridgeChartShopping', 'bridgeChartNaoShopping', 'bridgeChartApito', 'bridgeChartApitoDemais'],
+    junjul: ['bridgeChartRecente', 'auditoriaChart'],
+};
+
+function _resizeChartsDaAba(tab) {
+    (CANVAS_POR_ABA[tab] || []).forEach(id => {
+        const chart = Chart.getChart(id);
+        if (chart) chart.resize();
+    });
+}
+
+function _trocarAba(tab) {
+    document.querySelectorAll('.tab-page').forEach(p => p.classList.toggle('active', p.id === `tab-${tab}`));
+    document.querySelectorAll('#main-nav li').forEach(li => li.classList.toggle('active', li.dataset.tab === tab));
+    _resizeChartsDaAba(tab);
+}
+
+let modoMaiJun = 'dia';
+let modoJunJul = 'dia';
+
+function renderAbaMaiJun(modo) {
+    const { dMai, dJun } = renderMainKPIs(modo);
     renderSherlockUnitPanel(dMai, dJun);
-    renderBridgeChart('bridgeChart', dashboardData.bridge_nacional, { labelBase: 'Mai/dia útil', labelFinal: 'Jun/dia útil' });
-    renderConclusion();
-    renderRecomendacaoPanel();
-    renderShoppingPanel();
-    renderApitoPanel();
-    renderRoiApitoPanel();
-    renderRecentePanel();
-    renderAuditoriaPanel();
+    renderBridgeChart('bridgeChart', dashboardData.bridge_nacional, modo, {
+        labelBase: modo === 'dia' ? 'Mai/dia útil' : 'Mai (total)',
+        labelFinal: modo === 'dia' ? 'Jun/dia útil' : 'Jun (total)',
+    });
+    renderConclusion(modo);
+    renderShoppingPanel(modo);
+    renderApitoPanel(modo);
     renderUfTable();
     renderSkuTable();
+}
+
+function renderAbaJunJul(modo) {
+    renderRecentePanel(modo);
+}
+
+function _configurarToggle(containerId, onMudar) {
+    const container = document.getElementById(containerId);
+    container.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-modo]');
+        if (!btn) return;
+        container.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        onMudar(btn.dataset.modo);
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Conteúdo mode-invariante (renderizado uma vez só)
+    renderRecomendacaoPanel();
+    renderRoiApitoPanel();
+    renderAuditoriaPanel();
     renderTrendChart();
+
+    // Conteúdo dependente do toggle Média Dia / Total, por aba
+    renderAbaMaiJun(modoMaiJun);
+    renderAbaJunJul(modoJunJul);
+
+    _configurarToggle('modo-toggle-maijun', (modo) => { modoMaiJun = modo; renderAbaMaiJun(modo); });
+    _configurarToggle('modo-toggle-junjul', (modo) => { modoJunJul = modo; renderAbaJunJul(modo); });
+
+    document.querySelectorAll('#main-nav li').forEach(li => {
+        li.addEventListener('click', () => _trocarAba(li.dataset.tab));
+    });
 });
